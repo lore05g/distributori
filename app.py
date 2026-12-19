@@ -54,9 +54,9 @@ else:
 arrivo = st.text_input("Arrivo", placeholder="es. Milano")
 
 c1, c2 = st.columns(2)
-litri = c1.number_input("Litri da fare", min_value=1, max_value=100, value=25)
+litri = c1.number_input("Litri da fare", min_value=1, max_value=100, value=50)
 consumo = c2.number_input("Consumo (l/100 km)", min_value=3.0, max_value=25.0,
-                          value=9.0, step=0.5)
+                          value=6.6, step=0.5)
 evita_pedaggi = st.checkbox("Evita i pedaggi", value=True)
 
 with st.expander("Opzioni avanzate"):
