@@ -1,4 +1,4 @@
-"""Logica del tool: dati MIMIT, routing OpenRouteService, scelta del distributore GPL."""
+"""Logica del tool: dati MIMIT, routing OpenRouteService, scelta del distributore."""
 import io
 import time
 from urllib.parse import quote
@@ -9,6 +9,9 @@ import requests
 
 API = "https://api.heigit.org"
 MIMIT = "https://www.mimit.gov.it/images/exportCSV/"
+
+# carburanti mostrati per primi nel menu (gli altri seguono in ordine alfabetico)
+CARBURANTI_PRINCIPALI = ["GPL", "Benzina", "Gasolio", "Metano"]
 
 
 # ---------------------------------------------------------------------
@@ -22,24 +25,60 @@ def carica(nome):
                        quoting=3, dtype=str, on_bad_lines="skip")
 
 
+def _parse_data(serie):
+    """Legge le date sia in formato ISO (2026-12-18 08:30:00) sia gg/mm/aaaa."""
+    d = pd.to_datetime(serie, format="ISO8601", errors="coerce")
+    resto = d.isna() & serie.notna()
+    if resto.any():
+        d[resto] = pd.to_datetime(serie[resto], dayfirst=True,
+                                  format="mixed", errors="coerce")
+    return d
+
+
 def prepara_dati():
+    """Tutti i carburanti: per ogni impianto e carburante resta il prezzo piu' basso."""
     anagrafica = carica("anagrafica_impianti_attivi.csv")
     prezzi = carica("prezzo_alle_8.csv")
 
     prezzi["prezzo"] = pd.to_numeric(prezzi["prezzo"], errors="coerce")
     prezzi = prezzi.dropna(subset=["prezzo"])
+    prezzi["descCarburante"] = prezzi["descCarburante"].str.strip()
+    # self e servito: tieni la riga con il prezzo piu' basso (riga intera, non mischiata)
+    prezzi = (prezzi.sort_values("prezzo")
+                    .drop_duplicates(["idImpianto", "descCarburante"], keep="first"))
 
-    gpl = prezzi[prezzi["descCarburante"].str.upper() == "GPL"]
-    # se un impianto ha piu' prezzi GPL (self/servito) tieni il piu' basso
-    gpl = gpl.sort_values("prezzo").groupby("idImpianto", as_index=False).first()
-
-    df = gpl.merge(anagrafica, on="idImpianto")
+    df = prezzi.merge(anagrafica, on="idImpianto")
     df["lat"] = pd.to_numeric(df["Latitudine"], errors="coerce")
     df["lon"] = pd.to_numeric(df["Longitudine"], errors="coerce")
     df = df.dropna(subset=["lat", "lon"])
     # scarta coordinate fuori dall'Italia (inserite a mano dai gestori)
     df = df[df["lat"].between(35, 48) & df["lon"].between(6, 19)]
+
+    df["data_prezzo"] = _parse_data(df["dtComu"])
+    df["eta_giorni"] = (pd.Timestamp.now() - df["data_prezzo"]).dt.days
+    df["comunicato"] = df["data_prezzo"].dt.strftime("%d/%m/%Y").fillna("n.d.")
     return df.reset_index(drop=True)
+
+
+def carburanti_disponibili(df):
+    presenti = sorted(df["descCarburante"].dropna().unique(), key=str.lower)
+    primi = [p for p in CARBURANTI_PRINCIPALI
+             if p.lower() in [x.lower() for x in presenti]]
+    primi = [next(x for x in presenti if x.lower() == p.lower()) for p in primi]
+    return primi + [x for x in presenti if x not in primi]
+
+
+def unita_carburante(carburante):
+    """Metano e GNL sono venduti al kg, gli altri al litro."""
+    return "kg" if any(k in carburante.upper() for k in ("METANO", "GNC", "GNL")) else "l"
+
+
+def filtra_carburante(df, carburante, max_eta_giorni=None):
+    d = df[df["descCarburante"].str.lower() == carburante.lower()]
+    if max_eta_giorni:
+        # i prezzi senza data valida (eta' non nota) vengono scartati
+        d = d[d["eta_giorni"] <= max_eta_giorni]
+    return d.reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------
@@ -121,11 +160,13 @@ def lato_e_distanza(lat, lon, pts):
 # ---------------------------------------------------------------------
 # SCELTA DEL DISTRIBUTORE
 # ---------------------------------------------------------------------
-def trova_migliore(df, A, B, key, litri=25, consumo_l_100km=9.0,
+def trova_migliore(df, A, B, key, quantita=25, consumo_100km=9.0,
                    evita_pedaggi=False, corridoio_km=5, n_candidati=15,
                    scarta_sinistro=True, soglia_lato_km=0.3, progress=None):
-    """A e B sono [lon, lat]. Ritorna un dizionario, oppure None se non c'e' nulla."""
-    consumo = consumo_l_100km / 100
+    """df: impianti di UN solo carburante. A e B sono [lon, lat].
+    quantita e consumo sono nell'unita' del carburante (litri o kg).
+    Ritorna un dizionario, oppure None se non c'e' nulla."""
+    consumo = consumo_100km / 100
     tracciato, riepilogo = percorso([A, B], key, evita_pedaggi)
     base_km = riepilogo["distance"] / 1000
 
@@ -161,7 +202,7 @@ def trova_migliore(df, A, B, key, litri=25, consumo_l_100km=9.0,
     if cand.empty:
         return None
 
-    cand["costo"] = (litri * cand["prezzo"] +
+    cand["costo"] = (quantita * cand["prezzo"] +
                      cand["extra_km"].clip(lower=0) * consumo * cand["prezzo"])
     cand = cand.sort_values("costo").reset_index(drop=True)
     best = cand.iloc[0]
