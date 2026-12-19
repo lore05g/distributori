@@ -12,7 +12,7 @@ except ImportError:
     HAS_GEO = False
 
 # consumi indicativi (per 100 km) usati come valore iniziale, modificabili
-CONSUMO_DEFAULT = {"GPL": 9.0, "BENZINA": 7.0, "GASOLIO": 5.5, "METANO": 4.5}
+CONSUMO_DEFAULT = {"GPL": 6.6, "BENZINA": 7.0, "GASOLIO": 5.5, "METANO": 4.5}
 
 
 # ---------- password (opzionale: se APP_PASSWORD e' nei segreti) ----------
@@ -68,7 +68,7 @@ else:
 arrivo = st.text_input("Arrivo", placeholder="es. Milano")
 
 c1, c2 = st.columns(2)
-quantita = c1.number_input(f"Da fare ({unita})", min_value=1, max_value=100, value=25,
+quantita = c1.number_input(f"Da fare ({unita})", min_value=1, max_value=100, value=50,
                            key=f"q_{carburante}")
 consumo = c2.number_input(f"Consumo ({unita}/100 km)", min_value=1.0, max_value=30.0,
                           value=CONSUMO_DEFAULT.get(carburante.upper(), 7.0), step=0.5,
@@ -80,7 +80,7 @@ with st.expander("Opzioni avanzate"):
     n_cand = st.slider("Distributori da valutare", 5, 25, 15)
     scarta_sx = st.checkbox("Scarta i distributori sul lato sinistro", value=True)
     filtra_eta = st.checkbox("Ignora i prezzi comunicati da troppo tempo", value=False)
-    max_eta = st.slider("Giorni massimi dalla comunicazione del prezzo", 1, 60, 14,
+    max_eta = st.slider("Giorni massimi dalla comunicazione del prezzo", 1, 60, 7,
                         disabled=not filtra_eta)
     st.caption("I gestori di norma comunicano il prezzo quando lo cambiano: "
                "una data lontana non significa per forza che sia sbagliato.")
